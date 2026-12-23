@@ -37,7 +37,9 @@ class RepositoryUrl(BaseModel):
     :attr url: an HTTP or SSH URL identifying one owner and repository.
     """
 
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
+    )
 
     url: Annotated[
         AnyUrl,

@@ -15,6 +15,7 @@ import pytest
 
 from rail.adapters.processes import CommandError, run_process, stop_process_tree
 from rail.application.contracts import WorkflowError
+from rail.application.execution import ExecutionControl, use_execution
 from rail.configuration import RuntimeConfig
 
 
@@ -258,3 +259,24 @@ def test_descendant_cleanup_failure_still_reaps_parent(
         stop_process_tree(child=child)
     child.kill.assert_called_once_with()
     child.wait.assert_called_once_with(timeout=10)
+
+
+def test_controlled_failure_keeps_stderr(*, tmp_path: Path) -> None:
+    """Context: a client that cannot see the server console runs a failing program.
+
+    Invariants:
+        - The error carries the program's diagnostics without URL credentials.
+    """
+    code = (
+        "import sys; print('rejected https://u:secret@host/r', file=sys.stderr); "
+        "raise SystemExit(1)"
+    )
+
+    with (
+        use_execution(control=ExecutionControl()),
+        pytest.raises(expected_exception=CommandError) as failure,
+    ):
+        run_process(args=(sys.executable, "-c", code), cwd=tmp_path, capture=False)
+
+    assert "rejected https://host/r" in str(failure.value)
+    assert "secret" not in str(failure.value)

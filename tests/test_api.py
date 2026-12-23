@@ -65,7 +65,8 @@ def test_install_fetch_and_branch(*, git_project: Git) -> None:
     }
     assert git_project.branches.read_branch_head(name="feature") == head
     assert (
-        git_project.branches.read_branch() == "main" and git_project.is_worktree_clean()
+        git_project.branches.read_branch() == "feature"
+        and git_project.is_worktree_clean()
     )
 
 

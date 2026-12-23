@@ -54,7 +54,7 @@ def _validate_new_task_branch(*, repository: Git, name: str, main: str) -> None:
 
 
 def create_branch(*, repository: Git, settings: Settings, name: str) -> None:
-    """Require a clean checkout and create a branch from the fetched configured base.
+    """Create a branch from the fetched configured base and switch to it.
 
     :param repository: the repository command context.
     :param settings: the selected remote and integration branch.

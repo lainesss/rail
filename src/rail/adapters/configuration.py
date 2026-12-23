@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from jinja2 import Environment, StrictUndefined
 
-from rail.application.contracts import Settings, WorkflowError
+from rail.application.contracts import OperationError, Settings, WorkflowError
 
 
 if TYPE_CHECKING:
@@ -24,8 +24,15 @@ def read_settings(*, root: Path) -> Settings:
     :param root: the repository root containing rail.toml.
 
     :return: the validated workflow settings.
+
+    :raises OperationError: if the file does not exist.
     """
     path = root / "rail.toml"
+    if not path.is_file():
+        raise OperationError(
+            f"{path} does not exist. Run `rail install` first.",
+            code="configuration_missing",
+        )
     document = tomllib.loads(path.read_text(encoding="utf-8"))
     return Settings.model_validate(obj=document)
 

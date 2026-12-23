@@ -5,34 +5,41 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
-      - id: trailing-whitespace
-      - id: end-of-file-fixer
+      - id: trailing-whitespace                             # Remove spaces at line ends.
+      - id: end-of-file-fixer                               # End each file with one newline.
+      # Use one line ending style.
       - id: mixed-line-ending
         args: [--fix=lf]
-      - id: check-yaml
-      - id: check-json
-      - id: check-toml
-      - id: check-case-conflict
-      - id: check-merge-conflict
+      - id: check-yaml                                      # Parse YAML files.
+      - id: check-json                                      # Parse JSON files.
+      - id: check-toml                                      # Parse TOML files.
+      - id: check-case-conflict                             # Find names that differ only in letter case.
+      - id: check-merge-conflict                            # Find leftover merge conflict markers.
+      # Block large new files.
       - id: check-added-large-files
         args: ["--maxkb=1024"]
-      - id: check-executables-have-shebangs
-      - id: check-shebang-scripts-are-executable
-      - id: detect-private-key
+      - id: check-executables-have-shebangs                 # Require a shebang in executable files.
+      - id: check-shebang-scripts-are-executable            # Require the executable bit on scripts.
+      - id: detect-private-key                              # Block committed private keys.
+      # Block direct commits to protected branches.
       - id: no-commit-to-branch
         args: [--branch=main, --branch=master]
+      - id: check-ast                                       # Check that Python files parse.
+      - id: check-builtin-literals                          # Require {} and [] instead of dict() and list().
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.20
+    rev: v0.17.2
     hooks:
+      # Lint Python and fix what is safe to fix.
       - id: ruff
-        args: [--fix, --exit-non-zero-on-fix]
+        args: [--fix, --exit-non-zero-on-fix]               # Fail if anything had to be fixed.
 
-      - id: ruff-format
+      - id: ruff-format                                     # Format Python code.
 
   - repo: https://github.com/igorshubovych/markdownlint-cli
     rev: v0.45.0
     hooks:
+      # Check Markdown structure and style.
       - id: markdownlint
         files: \.md$
         args: [--config, .markdownlint.json]
@@ -40,6 +47,7 @@ repos:
   - repo: https://github.com/tcort/markdown-link-check
     rev: v3.11.2
     hooks:
+      # Find broken links in Markdown.
       - id: markdown-link-check
         files: \.md$
         args: [-q, -c, .markdown-link-check.json]
@@ -47,6 +55,7 @@ repos:
   - repo: https://github.com/adrienverge/yamllint.git
     rev: v1.38.0
     hooks:
+      # Check YAML syntax and style.
       - id: yamllint
         args: [-c, .yamllint.yaml]
         files: \.ya?ml$
@@ -54,16 +63,18 @@ repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.29.0
     hooks:
-      - id: gitleaks
+      - id: gitleaks                                        # Block committed secrets.
 
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.7
     hooks:
+      # Check GitHub Actions workflows.
       - id: actionlint
         files: ^\.github/workflows/.*\.ya?ml$
 
   - repo: local
     hooks:
+      # Check Python types.
       - id: mypy
         name: mypy
         entry: uv run --project . mypy
@@ -72,3 +83,34 @@ repos:
         pass_filenames: false
         require_serial: true
         files: \.py$
+
+  - repo: local
+    hooks:
+      # Forbid long dashes in text files.
+      - id: no-long-dash
+        name: no long dash
+        language: pygrep
+        entry: '\xe2\x80[\x93\x94]'                         # Long dashes, as UTF-8 bytes.
+        types: [text]
+
+      # Forbid __all__ lists outside public API modules.
+      - id: no-dunder-all
+        name: no __all__
+        language: pygrep
+        entry: '^__all__'                                   # A line that defines __all__.
+        types: [python]
+        exclude: '(^|/)api\.py$'                            # A public API module declares its names.
+
+      # Forbid defaults in docstring fields; signatures show them.
+      - id: no-default-in-docstring
+        name: no defaults in docstrings
+        language: pygrep
+        entry: ':(param|attr) .*[Dd]efault(s|ing)? (to|is)' # A default in a docstring field.
+        types: [python]
+
+      # Require empty __init__.py files.
+      - id: empty-init
+        name: empty __init__.py
+        language: pygrep
+        entry: '\S'                                         # Any non-space character.
+        files: '__init__\.py$'

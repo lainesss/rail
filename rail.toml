@@ -4,7 +4,7 @@ main = "main"
 
 [checks]
 commands = [
-  { name = "Tests", command = "uv run pytest --cov --cov-report=term-missing", retries = 1 },
+  { name = "Tests", command = "uv run pytest --cov --cov-report=term-missing", retries = 0 },
   { name = "Pre-commit", command = "pre-commit run --all-files", retries = 1 },
 ]
 

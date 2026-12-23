@@ -1,4 +1,4 @@
-"""Install the built wheel and check its CLI and API outside the checkout."""
+"""Install the built wheel and check its command outside the checkout."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import sys
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from check_project import check_project
 
 
 def check_installed_cli() -> None:
@@ -29,7 +31,7 @@ def check_installed_cli() -> None:
     metadata = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     expected_version = f"rail {metadata['project']['version']}\n"
     print(f"Candidate wheel: {wheels[0]}", flush=True)
-    with TemporaryDirectory(prefix="cli-") as directory:
+    with TemporaryDirectory(prefix="rail-cli-") as directory:
         consumer = Path(directory)
         if consumer.resolve().is_relative_to(project):
             raise RuntimeError("Set TEMP/TMP to a location outside the checkout.")
@@ -47,19 +49,11 @@ def check_installed_cli() -> None:
             "import sys\n"
             "from pathlib import Path\n"
             "import rail\n"
-            "from rail import api\n"
             "origin = Path(rail.__file__).resolve()\n"
             "if not origin.is_relative_to(Path(sys.prefix).resolve()):\n"
             "    raise SystemExit(f'Package was imported outside the venv: {origin}')\n"
             "print(f'Python: {sys.version}')\n"
             "print(f'Installed package: {origin}')\n"
-            "expected = {\n"
-            "    'install', 'inspect', 'fetch', 'create_branch',\n"
-            "    'create_worktree', 'check', 'finish', 'release',\n"
-            "}\n"
-            "assert set(api.__all__) == expected\n"
-            "assert all(callable(getattr(api, name)) for name in expected)\n"
-            "assert api.inspect() == {'workspace': None}\n"
         )
         subprocess.run(
             args=[
@@ -106,65 +100,11 @@ def check_installed_cli() -> None:
                 raise RuntimeError(
                     f"{command} {arguments}: unexpected stderr {result.stderr!r}"
                 )
-        subprocess.run(
-            args=["git", "init", "--initial-branch=main"],
-            cwd=consumer,
-            env=environment,
-            check=True,
-            timeout=30,
-        )
-        for answers in ("origin\nmain\nsemver\nv\n", "n\n"):
-            subprocess.run(
-                args=[*command, "install"],
-                cwd=consumer,
-                env=environment,
-                input=answers,
-                text=True,
-                check=True,
-                timeout=30,
-            )
-        configuration = consumer / "rail.toml"
-        if not configuration.is_file():
-            raise RuntimeError(
-                "Installed package configuration was not generated correctly."
-            )
-        if (consumer / ".rail").exists():
-            raise RuntimeError("Installation created the previous settings directory.")
-        expected_configuration = {
-            "git": {"remote": "origin", "main": "main"},
-            "checks": {
-                "commands": [
-                    {
-                        "name": "Pre-commit",
-                        "command": "pre-commit run --all-files",
-                        "retries": 1,
-                    }
-                ]
-            },
-            "release": {"policy": "semver", "prefix": "v"},
-        }
-        if (
-            tomllib.loads(configuration.read_text(encoding="utf-8"))
-            != expected_configuration
-        ):
-            raise RuntimeError(
-                "Installed configuration does not match the setup choices."
-            )
-        # Consumer projects choose their checks; this fixture needs no project tools.
-        configuration.write_text(
-            data=(
-                '[git]\nremote = "origin"\nmain = "main"\n'
-                "[checks]\ncommands = []\n"
-                '[release]\npolicy = "semver"\nprefix = "v"\n'
-            ),
-            encoding="utf-8",
-        )
-        subprocess.run(
-            args=[*command, "check"],
-            cwd=consumer,
-            env=environment,
-            check=True,
-            timeout=30,
+        check_project(
+            python=scripts / ("python.exe" if os.name == "nt" else "python"),
+            command=command,
+            consumer=consumer,
+            environment=environment,
         )
     print("Installed CLI checks passed.")
 

@@ -1,21 +1,19 @@
 # Normalize text files
 * text=auto eol=lf
 
-# Configuration and lock files
-*.toml text eol=lf
-*.yaml text eol=lf
-*.yml text eol=lf
-*.json text eol=lf
-*.ini text eol=lf
-*.cfg text eol=lf
-*.lock text eol=lf
+# Windows scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
 
-# Python source and validation scripts
-*.py text eol=lf
-*.pyi text eol=lf
-*.ps1 text eol=lf
-
-# Documentation
-*.md text eol=lf
-*.txt text eol=lf
-*.rst text eol=lf
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary

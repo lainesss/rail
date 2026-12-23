@@ -90,13 +90,21 @@ class Branches:
         )
 
     def create_branch(self, *, name: str, commit: str) -> None:
-        """Create a branch at the selected commit without switching or tracking.
+        """Create an untracked branch at the selected commit and switch to it.
+
+        Git does both or neither, and ignored local files are never overwritten.
 
         :param name: the validated new branch name.
         :param commit: the freshly fetched integration commit.
         """
         self._command_runner.run_command(
-            "branch", "--no-track", "--", name, commit, capture=False
+            "switch",
+            "--no-track",
+            "--no-overwrite-ignore",
+            "--create",
+            name,
+            commit,
+            capture=False,
         )
 
     def delete_local_branch(self, *, name: str, expected_head: str) -> None:

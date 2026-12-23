@@ -10,9 +10,8 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 from filelock import Timeout
-from pydantic import ValidationError
 
-from rail.application.contracts import OperationError, WorkflowError
+from rail.application.contracts import WorkflowError
 from rail.entrypoints.arguments import CommandNamespace
 from rail.entrypoints.commands.branch import register_branch_command
 from rail.entrypoints.commands.check import register_check_command
@@ -21,7 +20,9 @@ from rail.entrypoints.commands.finish import register_finish_command
 from rail.entrypoints.commands.inspect import register_inspect_command
 from rail.entrypoints.commands.install import register_install_command
 from rail.entrypoints.commands.release import register_release_command
+from rail.entrypoints.commands.serve import register_serve_command
 from rail.entrypoints.commands.worktree import register_worktree_command
+from rail.entrypoints.errors import describe_error
 from rail.entrypoints.logging import configure_logging
 
 
@@ -75,6 +76,7 @@ def build_parser() -> CommandParser:
     register_fetch_command(commands=commands)
     register_branch_command(commands=commands)
     register_worktree_command(commands=commands)
+    register_serve_command(commands=commands)
     return result
 
 
@@ -98,34 +100,13 @@ def run_cli(*, argv: Sequence[str] | None = None) -> int:
             )
         return 0
     except (WorkflowError, OSError, ValueError, KeyboardInterrupt, Timeout) as error:
-        code = 130 if isinstance(error, KeyboardInterrupt) else 1
-        category = (
-            error.code
-            if isinstance(error, OperationError)
-            else (
-                "invalid_request"
-                if isinstance(error, ValidationError)
-                else (
-                    "busy"
-                    if isinstance(error, Timeout)
-                    else "interrupted"
-                    if code == 130
-                    else "operation_failed"
-                )
-            )
-        )
-        message = str(error) or "Interrupted; completed effects are preserved"
+        failure = describe_error(error=error)
         if parsed.json_output:
             print(
                 json.dumps(
-                    {
-                        "version": 1,
-                        "ok": False,
-                        "error": {"code": category, "message": message},
-                    },
-                    ensure_ascii=True,
+                    {"version": 1, "ok": False, "error": failure}, ensure_ascii=True
                 )
             )
         else:
-            logger.error("%s failed: %s", parsed.operation, message)
-        return code
+            logger.error("%s failed: %s", parsed.operation, failure["message"])
+        return 130 if isinstance(error, KeyboardInterrupt) else 1

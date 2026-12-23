@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rail.adapters.checks import CheckRecorder
-from rail.adapters.configuration import install_configuration, read_settings
+from rail.adapters.configuration import (
+    add_configuration_ignore_rule,
+    install_configuration,
+    read_settings,
+)
 from rail.adapters.git.repository import Git, discover_git_root
 from rail.adapters.github import GitHub
-from rail.adapters.locking import create_operation_lock
-from rail.application.contracts import FinishInput, OperationError, ReleaseOptions
+from rail.adapters.locking import lock_checkout, lock_repository
+from rail.application.contracts import (
+    FinishInput,
+    OperationError,
+    ReleaseOptions,
+    WorkflowError,
+)
 from rail.application.workflow.checks import run_checks
 from rail.application.workflow.finish import publish_feature
 from rail.application.workflow.release import release_pull_request
@@ -48,20 +59,34 @@ def _open_repository(*, path: Path | None) -> Git:
 
 
 def install(
-    *, settings: InstallationSettings, path: Path | None = None
+    *,
+    settings: InstallationSettings,
+    path: Path | None = None,
+    overwrite: bool = True,
+    ignore_in_git: bool = False,
 ) -> tuple[bool, str]:
     """Install configuration without interactive prompts.
 
     :param settings: the complete validated repository and release choices.
     :param path: a checkout directory, or None to use the current directory.
+    :param overwrite: whether an existing rail.toml may be replaced.
+    :param ignore_in_git: whether to add rail.toml to .gitignore.
 
     :return: whether configuration was created and the saved line changes.
+
+    :raises OperationError: if rail.toml exists and overwrite is not allowed.
     """
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
-        return install_configuration(root=repository.root, settings=settings)
+    with lock_checkout(repository=repository, path=repository.root):
+        if not overwrite and (repository.root / "rail.toml").exists():
+            raise OperationError(
+                "rail.toml already exists; set overwrite to replace it.",
+                code="configuration_exists",
+            )
+        result = install_configuration(root=repository.root, settings=settings)
+        if ignore_in_git:
+            add_configuration_ignore_rule(root=repository.root)
+        return result
 
 
 def inspect(*, path: Path | None = None) -> dict[str, object]:
@@ -69,19 +94,19 @@ def inspect(*, path: Path | None = None) -> dict[str, object]:
 
     :param path: a directory to inspect, or None to use the current directory.
 
-    :return: workspace metadata, or a null workspace outside Git.
+    :return: workspace metadata with uncommitted files, or a null workspace
+        outside Git.
     """
     root = discover_git_root(
         path=(path if path is not None else Path.cwd()).expanduser().resolve()
     )
     if root is None:
         return {"workspace": None}
-    return {
-        "workspace": inspect_workspace(
-            repository=Git(root=root),
-            settings=read_settings(root=root),
-        )
-    }
+    repository = Git(root=root)
+    workspace = inspect_workspace(
+        repository=repository, settings=read_settings(root=root)
+    )
+    return {"workspace": {**workspace, "files": repository.list_uncommitted_files()}}
 
 
 def fetch(*, path: Path | None = None) -> dict[str, object]:
@@ -92,15 +117,13 @@ def fetch(*, path: Path | None = None) -> dict[str, object]:
     :return: the absolute checkout path.
     """
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with lock_repository(repository=repository):
         repository.remotes.fetch_remotes()
     return {"path": str(repository.root)}
 
 
 def create_branch(*, name: str, path: Path | None = None) -> dict[str, object]:
-    """Create a branch at the freshly fetched configured base from a clean checkout.
+    """Create a branch at the fetched configured base and switch the clean checkout.
 
     :param name: the new branch name.
     :param path: a source checkout directory, or None to use the current directory.
@@ -108,8 +131,9 @@ def create_branch(*, name: str, path: Path | None = None) -> dict[str, object]:
     :return: the source checkout path and new branch name.
     """
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
+    with (
+        lock_checkout(repository=repository, path=repository.root),
+        lock_repository(repository=repository),
     ):
         make_branch(
             repository=repository,
@@ -131,9 +155,7 @@ def create_worktree(
     :return: the new checkout path and branch name.
     """
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with lock_repository(repository=repository):
         created = make_worktree(
             repository=repository,
             settings=read_settings(root=repository.root),
@@ -143,31 +165,57 @@ def create_worktree(
     return {"path": str(created.root), "branch": branch}
 
 
+def _dump_checks(*, recorder: CheckRecorder) -> list[dict[str, object]]:
+    """Serialize the recorded check attempts.
+
+    :param recorder: the recorder of the current operation.
+
+    :return: the attempts in execution order.
+    """
+    return [
+        result.model_dump(mode="json", exclude_unset=True)
+        for result in recorder.results
+    ]
+
+
+def _attach_checks(*, error: WorkflowError, recorder: CheckRecorder) -> None:
+    """Report executed commands with a failure when their output was captured.
+
+    :param error: the failure being propagated.
+    :param recorder: the recorder of the current operation.
+    """
+    if recorder.capture_output and recorder.results:
+        error.details["checks"] = _dump_checks(recorder=recorder)
+
+
 def check(
     *,
     path: Path | None = None,
     timeout: int = RuntimeConfig.CHECK_TIMEOUT_SECONDS,
+    capture_output: bool = False,
 ) -> dict[str, object]:
     """Run the configured checks and return their attempts and final workspace.
 
     :param path: a checkout directory, or None to use the current directory.
     :param timeout: the maximum seconds per check attempt.
+    :param capture_output: whether to return failed output instead of printing it.
 
     :return: workspace metadata and completed check attempts.
     """
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with lock_checkout(repository=repository, path=repository.root):
         settings = read_settings(root=repository.root)
-        recorder = CheckRecorder(root=repository.root, timeout=timeout)
-        run_checks(checks=settings.checks, execute=recorder.run_check)
+        recorder = CheckRecorder(
+            root=repository.root, timeout=timeout, capture_output=capture_output
+        )
+        try:
+            run_checks(checks=settings.checks, execute=recorder.run_check)
+        except WorkflowError as error:
+            _attach_checks(error=error, recorder=recorder)
+            raise
         return {
             "workspace": inspect_workspace(repository=repository, settings=settings),
-            "checks": [
-                result.model_dump(mode="json", exclude_unset=True)
-                for result in recorder.results
-            ],
+            "checks": _dump_checks(recorder=recorder),
         }
 
 
@@ -177,6 +225,7 @@ def finish(
     path: Path | None = None,
     body: str = "",
     timeout: int = RuntimeConfig.CHECK_TIMEOUT_SECONDS,
+    capture_output: bool = False,
 ) -> dict[str, object]:
     """Save, rebase, check, squash, and publish the current feature PR.
 
@@ -184,36 +233,39 @@ def finish(
     :param path: a checkout directory, or None to use the current directory.
     :param body: the new PR description.
     :param timeout: the maximum seconds per check attempt.
+    :param capture_output: whether to return failed output instead of printing it.
 
     :return: final workspace, PR identity, and completed check attempts.
     """
     request = FinishInput(title=title, body=body)
     repository = _open_repository(path=path)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with lock_checkout(repository=repository, path=repository.root):
         settings = read_settings(root=repository.root)
         hosting = GitHub(
             root=repository.root,
             url=repository.remotes.read_remote_url(remote=settings.git.remote),
         )
-        recorder = CheckRecorder(root=repository.root, timeout=timeout)
-        selected, state = publish_feature(
-            repository=repository,
-            hosting=hosting,
-            settings=settings,
-            request=request,
-            execute=recorder.run_check,
+        recorder = CheckRecorder(
+            root=repository.root, timeout=timeout, capture_output=capture_output
         )
+        try:
+            selected, state = publish_feature(
+                repository=repository,
+                hosting=hosting,
+                settings=settings,
+                request=request,
+                execute=recorder.run_check,
+                lock_shared=partial(lock_repository, repository=repository),
+            )
+        except WorkflowError as error:
+            _attach_checks(error=error, recorder=recorder)
+            raise
         return {
             "workspace": inspect_workspace(
                 repository=repository, settings=settings, state=state
             ),
             "pr": selected.model_dump(),
-            "checks": [
-                result.model_dump(mode="json", exclude_unset=True)
-                for result in recorder.results
-            ],
+            "checks": _dump_checks(recorder=recorder),
         }
 
 
@@ -258,9 +310,20 @@ def release(
             "Run release from outside the worktree and select it with --path.",
             code="invalid_request",
         )
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with ExitStack() as held:
+        locked: set[Path] = set()
+
+        def hold_checkout(*, path: Path) -> None:
+            """Lock a checkout once for the rest of this release.
+
+            :param path: the root of the checkout.
+            """
+            if path not in locked:
+                held.enter_context(lock_checkout(repository=repository, path=path))
+                locked.add(path)
+
+        hold_checkout(path=repository.root)
+        held.enter_context(lock_repository(repository=repository))
         settings = read_settings(root=repository.root)
         name, selected = release_pull_request(
             repository=repository,
@@ -271,6 +334,7 @@ def release(
             ),
             options=options,
             today=datetime.now().astimezone().date(),
+            hold_checkout=hold_checkout,
         )
         return {
             "pr": selected.model_dump(),

@@ -39,7 +39,7 @@ def register_branch_command[Parser: argparse.ArgumentParser](
     selections = group.add_subparsers(required=True)
     parser = selections.add_parser(
         "create",
-        help="create a branch from the updated configured base without switching",
+        help="create a branch from the updated configured base and switch to it",
     )
     parser.add_argument("--name", required=True, help="new branch name")
     add_checkout_options(parser=parser)
