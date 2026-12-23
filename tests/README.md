@@ -1,18 +1,18 @@
 # Tests
 
-From the repository root:
+Run the commands from this folder.
+
+Run the tests and report coverage:
 
 ```bash
-uv run --no-sync pytest --cov --cov-report=term-missing
+  uv run --project .. pytest . --cov --cov-config=../pyproject.toml --cov-report=term-missing
 ```
 
-From `tests/`:
+Build the package, check its metadata, then check the installed command. Delete
+`../dist` first if it holds an older build:
 
 ```bash
-uv run --project .. --no-sync pytest . --cov --cov-config=../pyproject.toml --cov-report=term-missing
+  uv build --directory ..
+  uvx twine check ../dist/*
+  uv run --project .. python ../scripts/check_cli.py
 ```
-
-Git must be on `PATH`; GitHub credentials are not required.
-If overriding `--basetemp`, choose a directory outside Git checkouts.
-
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for development setup.

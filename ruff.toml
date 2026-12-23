@@ -1,0 +1,66 @@
+line-length = 88                                # Longest allowed line.
+target-version = "py312"                        # Oldest Python to support.
+src = ["src"]                                   # Folder with first-party code.
+output-format = "concise"                       # One line per finding.
+
+[lint]
+select = [                                      # Enabled rules.
+    "E",                                        # Style errors (pycodestyle).
+    "F",                                        # Unused or undefined names (Pyflakes).
+    "B",                                        # Likely bugs.
+    "I",                                        # Import order.
+    "UP",                                       # Outdated syntax.
+    "N",                                        # Naming conventions.
+    "C4",                                       # Clumsy comprehensions.
+    "SIM",                                      # Code that can be simpler.
+    "RET",                                      # Confusing return statements.
+    "ARG",                                      # Unused arguments.
+    "DTZ",                                      # Datetimes without a time zone.
+    "TC",                                       # Imports needed only for typing.
+    "ANN",                                      # Missing type annotations.
+    "D",                                        # Docstrings.
+    "TID251",                                   # Banned APIs, listed below.
+    "TID252",                                   # Relative imports.
+    "BLE001",                                   # Catching every exception.
+    "PLC0414",                                  # Alias equal to the name.
+    "ICN001",                                   # Nonstandard import alias.
+    "RUF012",                                   # Mutable class attribute.
+    "PGH003",                                   # "type: ignore" without an error code.
+    "S602",                                     # Subprocess through the shell.
+    "S113",                                     # HTTP request without a timeout.
+    "PT011",                                    # pytest.raises that is too broad.
+]
+ignore = [                                      # Disabled rules.
+    "E203",                                     # Space before a colon; the formatter adds it.
+    "D104",                                     # Package without a docstring.
+    "D107",                                     # __init__ method without a docstring.
+    "D203",                                     # Blank line before a class docstring.
+    "D205",                                     # Blank line after the summary line.
+    "D213",                                     # Summary on the second line.
+    "DTZ001",                                   # datetime() without a time zone.
+]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"                    # Sibling imports count too.
+
+[lint.flake8-tidy-imports.banned-api."typing.cast"]
+msg = "Narrow the type instead of casting."     # Shown with TID251.
+
+[lint.flake8-type-checking]
+strict = true                                   # Also move partly used modules.
+runtime-evaluated-base-classes = [              # Annotations read at runtime.
+    "pydantic.BaseModel",
+    "rail.entrypoints.arguments.CheckoutArguments",
+    "rail.application.contracts.FinishInput",
+    "rail.application.contracts.ReleaseOptions",
+]
+
+[lint.isort]
+known-first-party = ["rail"]                    # This project's package.
+combine-as-imports = true                       # Keep aliases in one statement.
+lines-after-imports = 2                         # Blank lines after imports.
+
+[format]
+quote-style = "double"                          # Double quotes.
+indent-style = "space"                          # Spaces, not tabs.
+line-ending = "lf"                              # Unix line endings.

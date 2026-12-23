@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from rail.application.contracts import WorkflowError
+from rail.application.contracts import OperationError, WorkflowError
+from rail.application.execution import OperationCancelledError, use_execution
 
 
 if TYPE_CHECKING:
@@ -21,6 +23,23 @@ class Commits:
     def __init__(self, *, command_runner: GitCommandRunner) -> None:
         self._command_runner = command_runner
 
+    def require_no_unfinished_operation(self) -> None:
+        """Refuse a checkout whose merge or pick is not completed by the user.
+
+        Committing all changes there would publish conflict markers.
+
+        :raises OperationError: if such an operation or unmerged files exist.
+        """
+        if self._command_runner.run_command("ls-files", "--unmerged").stdout or any(
+            self._has_git_path(name=name)
+            for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+        ):
+            raise OperationError(
+                "Finish or abort the unfinished merge, cherry-pick, or revert and "
+                "resolve all conflicts first.",
+                code="unfinished_operation",
+            )
+
     def commit_changes(self, *, title: str) -> None:
         """Stage all working-tree changes and create a commit.
 
@@ -30,11 +49,65 @@ class Commits:
         self._command_runner.run_command("commit", "--message", title, capture=False)
 
     def rebase_onto_main(self, *, main_commit: str) -> None:
-        """Rebase onto refreshed main without resolving or aborting conflicts.
+        """Rebase onto refreshed main, aborting a rebase this call cannot finish.
 
         :param main_commit: the exact refreshed integration commit.
+
+        :raises OperationError: if the rebase conflicts. The branch keeps its
+            commits and the conflicting files are listed in the error details.
         """
-        self._command_runner.run_command("rebase", main_commit, capture=False)
+        already_rebasing = self._is_rebasing()
+        try:
+            self._command_runner.run_command("rebase", main_commit, capture=False)
+        except (WorkflowError, OperationCancelledError) as error:
+            if already_rebasing:
+                raise
+            with use_execution(control=None):
+                files = self._abort_rebase()
+            if not files:
+                raise
+            failure = OperationError(
+                f"Rebase onto main conflicts in: {', '.join(files)}. The rebase was "
+                "aborted; the branch keeps its commits, including any wip commit.",
+                code="rebase_conflict",
+            )
+            failure.details["files"] = files
+            raise failure from error
+
+    def _is_rebasing(self) -> bool:
+        """Check whether this checkout holds an unfinished rebase.
+
+        :return: whether Git rebase state exists.
+        """
+        return any(
+            self._has_git_path(name=name) for name in ("rebase-merge", "rebase-apply")
+        )
+
+    def _has_git_path(self, *, name: str) -> bool:
+        """Check whether Git keeps the named state file for this checkout.
+
+        :param name: the path inside the checkout's Git directory.
+
+        :return: whether the path exists.
+        """
+        return Path(
+            self._command_runner.run_command(
+                "rev-parse", "--path-format=absolute", "--git-path", name
+            ).stdout.strip()
+        ).exists()
+
+    def _abort_rebase(self) -> list[str]:
+        """Return an unfinished rebase to its starting commit.
+
+        :return: the files that were in conflict, empty without a conflict.
+        """
+        if not self._is_rebasing():
+            return []
+        output = self._command_runner.run_command(
+            "diff", "--name-only", "--diff-filter=U", "-z"
+        ).stdout
+        self._command_runner.run_command("rebase", "--abort", capture=False)
+        return [name for name in output.split("\x00") if name]
 
     def squash_changes(self, *, main_commit: str, title: str) -> None:
         """Commit feature work and check edits as one commit on refreshed main.

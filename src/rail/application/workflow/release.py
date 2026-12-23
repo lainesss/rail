@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from rail.application.contracts import WorkflowError
+from rail.application.execution import report_progress
 from rail.application.versioning import (
     parse_release_metadata,
     select_calver_tag_name,
@@ -13,6 +14,7 @@ from rail.application.versioning import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import date
     from pathlib import Path
 
@@ -26,6 +28,13 @@ if TYPE_CHECKING:
     )
 
 
+def _skip_lock(*, path: Path) -> None:
+    """Leave a checkout unguarded for a caller that serializes releases itself.
+
+    :param path: the checkout that cleanup would change.
+    """
+
+
 def release_pull_request(
     *,
     repository: Git,
@@ -33,6 +42,7 @@ def release_pull_request(
     settings: Settings,
     options: ReleaseOptions,
     today: date,
+    hold_checkout: Callable[..., None] = _skip_lock,
 ) -> tuple[str | None, PullRequest]:
     """Squash-merge a clean feature PR, optionally tag it, and perform cleanup.
 
@@ -41,6 +51,7 @@ def release_pull_request(
     :param settings: the release and repository choices.
     :param options: the validated PR selection and requested tag and cleanup actions.
     :param today: the local calendar date used for calver.
+    :param hold_checkout: locks, by path, a checkout that cleanup would change.
 
     :return: the published tag, or None, and the merged pull request.
 
@@ -63,6 +74,10 @@ def release_pull_request(
         selected=selected,
         branch=branch,
     )
+    if options.delete_local_branch or options.delete_worktree:
+        for path, name in repository.worktrees.list_checkouts():
+            if name in {settings.git.main, selected.head} and path.exists():
+                hold_checkout(path=path)
     main_commit = _refresh_main_commit(repository=repository, settings=settings.git)
     if options.delete_local_branch or options.delete_worktree:
         repository.branches.validate_main_update(
@@ -90,6 +105,7 @@ def release_pull_request(
         else None
     )
     if needs_merge:
+        report_progress(message=f"Merging PR #{selected.number}")
         selected = hosting.merge_pull_request(
             number=selected.number, head_commit=selected.head_commit
         )
@@ -101,6 +117,7 @@ def release_pull_request(
         main_commit=main_commit,
     )
     if tag_name is not None:
+        report_progress(message=f"Publishing tag {tag_name}")
         _publish_release_tag(
             repository=repository,
             settings=settings,
@@ -109,6 +126,7 @@ def release_pull_request(
             merged_now=needs_merge,
             today=today,
         )
+    report_progress(message="Cleaning up")
     _run_release_cleanup(
         repository=repository,
         primary=primary,

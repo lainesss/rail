@@ -12,6 +12,7 @@ from rail.adapters.git.commits import Commits
 from rail.adapters.git.remotes import Remotes
 from rail.adapters.git.tags import Tags
 from rail.adapters.git.worktrees import Worktrees
+from rail.adapters.processes import redact_credentials
 from rail.application.contracts import OperationError, WorkflowError
 
 
@@ -102,7 +103,11 @@ class Git(GitCommandRunner):
             branch=branch or None,
             head=head.stdout.strip() if head.returncode == 0 else None,
             dirty=not self.is_worktree_clean(),
-            remote_url=url.stdout.strip() if url.returncode == 0 else None,
+            remote_url=(
+                redact_credentials(text=url.stdout.strip())
+                if url.returncode == 0
+                else None
+            ),
         )
 
     def update_main(self, *, main: str, remote: str) -> None:

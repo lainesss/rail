@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import date
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -15,6 +16,7 @@ from rail.adapters.processes import run_process
 from rail.application.contracts import (
     Check,
     FinishInput,
+    OperationError,
     PullRequest,
     ReleaseOptions,
     WorkflowError,
@@ -79,7 +81,6 @@ def test_complete_lifecycle(*, git_project: Git) -> None:
     git = git_project
     assert git.read_repository_root() == git.root
     create_branch(repository=git, settings=make_settings(), name="feature/example")
-    git.branches.switch_branch(name="feature/example")
     (git.root / "content.txt").write_text(data="feature\n", encoding="utf-8")
     git.commits.commit_changes(title="First")
     (git.root / "other.txt").write_text(data="uncommitted\n", encoding="utf-8")
@@ -228,7 +229,6 @@ def test_finish_preserves_fixer_changes_after_two_retries(*, git_project: Git) -
 
     git = git_project
     create_branch(repository=git, settings=make_settings(), name="feature/fixer")
-    git.branches.switch_branch(name="feature/fixer")
     (git.root / "feature.txt").write_text(data="feature", encoding="utf-8")
     code = (
         "from pathlib import Path; p=Path('fixed.txt'); "
@@ -327,12 +327,12 @@ def test_reject_unsafe_main(*, git_project: Git) -> None:
 @pytest.mark.parametrize(
     argnames="kind", argvalues=["content", "feature-delete", "main-delete"]
 )
-def test_rebase_leaves_conflicts(*, git_project: Git, kind: str) -> None:
+def test_rebase_aborts_conflicts(*, git_project: Git, kind: str) -> None:
     """Context: feature and main contain conflicting edits or modify/delete changes.
 
     Invariants:
-        - Rebase fails and leaves conflicting paths unresolved.
-        - Non-conflicting main additions remain in the checkout.
+        - The failure names the conflicting paths with a stable code.
+        - The rebase is aborted and the branch keeps its commit and files.
     """
     git = git_project
     git.run_command("switch", "--no-guess", "--create", "feature")
@@ -352,13 +352,15 @@ def test_rebase_leaves_conflicts(*, git_project: Git, kind: str) -> None:
     git.commits.commit_changes(title="Main")
     target = git.run_command("rev-parse", "HEAD").stdout.strip()
     git.branches.switch_branch(name="feature")
-    with pytest.raises(expected_exception=WorkflowError):
+    head = git.commits.read_head_commit()
+    with pytest.raises(expected_exception=OperationError) as failure:
         git.commits.rebase_onto_main(main_commit=target)
-    assert (
-        "content.txt"
-        in git.run_command("diff", "--name-only", "--diff-filter=U").stdout.splitlines()
-    )
-    assert (git.root / "main-only.txt").read_text(encoding="utf-8") == "preserved\n"
+    assert failure.value.code == "rebase_conflict"
+    assert failure.value.details == {"files": ["content.txt"]}
+    assert git.branches.read_branch() == "feature"
+    assert git.commits.read_head_commit() == head
+    assert git.is_worktree_clean()
+    assert not (git.root / "main-only.txt").exists()
 
 
 @pytest.mark.parametrize(
@@ -602,14 +604,28 @@ def test_rebase_failure_without_conflicts(
     """Context: the Git command boundary raises a rebase failure.
 
     Invariants:
-        - The failure propagates without continuation or automatic abort.
+        - The failure propagates without continuation or abort.
     """
-    command = Mock(side_effect=WorkflowError("Rebase failed"))
+
+    def execute(*args: str, **_: object) -> subprocess.CompletedProcess[str]:
+        """Fail the rebase while reporting no rebase state.
+
+        :param args: the Git arguments.
+
+        :return: the state path answer for every other command.
+        """
+        if args[0] == "rebase":
+            raise WorkflowError("Rebase failed")
+        return subprocess.CompletedProcess(
+            args=args, returncode=0, stdout=str(tmp_path / "absent")
+        )
+
+    command = Mock(side_effect=execute)
     git = Git(root=tmp_path)
     monkeypatch.setattr(target=git, name="run_command", value=command)
     with pytest.raises(expected_exception=WorkflowError, match="Rebase failed"):
         git.commits.rebase_onto_main(main_commit="c" * 40)
-    command.assert_called_once_with("rebase", "c" * 40, capture=False)
+    assert not any("--abort" in call.args for call in command.call_args_list)
 
 
 def test_publish_uses_exact_checked_commit(*, git_project: Git) -> None:
@@ -660,3 +676,84 @@ def test_force_lease_rejects_changed_remote(
     assert git.run_command(
         "ls-remote", "--heads", "origin", "refs/heads/feature"
     ).stdout.startswith(initial)
+
+
+def test_finish_refuses_unfinished_merge(*, git_project: Git) -> None:
+    """Context: a feature branch holds a merge stopped by a conflict.
+
+    Invariants:
+        - Finalization fails with the unfinished operation code.
+        - No commit is created and the conflict stays for the user.
+    """
+    create_branch(repository=git_project, settings=make_settings(), name="feature")
+    content = git_project.root / "content.txt"
+    content.write_text(data="feature\n", encoding="utf-8")
+    git_project.commits.commit_changes(title="Feature")
+    git_project.run_command("switch", "-c", "other", "main")
+    content.write_text(data="other\n", encoding="utf-8")
+    git_project.commits.commit_changes(title="Other")
+    git_project.run_command("switch", "feature")
+    git_project.run_command("merge", "other", allowed=(1,))
+    head = git_project.commits.read_head_commit()
+
+    with pytest.raises(expected_exception=OperationError) as failure:
+        publish_feature(
+            repository=git_project,
+            hosting=Mock(spec=GitHub),
+            settings=make_settings(),
+            request=FinishInput(title="Feature", body=""),
+            execute=Mock(),
+        )
+
+    assert failure.value.code == "unfinished_operation"
+    assert git_project.commits.read_head_commit() == head
+    assert "<<<<<<<" in content.read_text(encoding="utf-8")
+
+
+def test_create_branch_keeps_ignored_files(*, git_project: Git) -> None:
+    """Context: an ignored local file is tracked by the advanced integration branch.
+
+    Invariants:
+        - Branch creation fails and keeps the local file.
+        - No new branch is left and the checkout stays on its branch.
+    """
+    git_project.run_command("switch", "-c", "advance")
+    local = git_project.root / "local.env"
+    local.write_text(data="tracked", encoding="utf-8")
+    git_project.commits.commit_changes(title="Advance")
+    git_project.run_command("push", "origin", "advance:main")
+    git_project.run_command("switch", "main")
+    exclude = git_project.read_common_directory() / "info" / "exclude"
+    exclude.write_text(data="local.env\n", encoding="utf-8")
+    local.write_text(data="private", encoding="utf-8")
+
+    with pytest.raises(expected_exception=WorkflowError):
+        create_branch(repository=git_project, settings=make_settings(), name="feature")
+
+    assert local.read_text(encoding="utf-8") == "private"
+    assert git_project.branches.read_branch_head(name="feature") is None
+    assert git_project.branches.read_branch() == "main"
+
+
+@pytest.mark.parametrize(
+    argnames="url, shown",
+    argvalues=[
+        (
+            "https://user:secret@github.com/owner/repo",
+            "https://github.com/owner/repo",
+        ),
+        ("ssh://git@github.com/owner/repo", "ssh://git@github.com/owner/repo"),
+    ],
+)
+def test_source_state_hides_credentials(
+    *, git_project: Git, url: str, shown: str
+) -> None:
+    """Context: the configured remote URL carries user information.
+
+    Invariants:
+        - HTTP credentials are removed from the reported URL.
+        - An SSH login name is kept.
+    """
+    git_project.run_command("remote", "set-url", "origin", url)
+
+    assert git_project.read_source_state(remote="origin").remote_url == shown

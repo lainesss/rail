@@ -173,7 +173,8 @@ def test_creation_and_fetch_cli(
         }
     else:
         assert output == "[RAIL] Branch created: feature\n"
-    assert git_project.branches.read_branch_head(name="feature") == head
+    assert git_project.branches.read_branch() == "feature"
+    assert git_project.commits.read_head_commit() == head
     destination = root.parent / "task"
     assert (
         run_cli(
@@ -215,7 +216,8 @@ def test_creation_and_fetch_cli(
     else:
         assert output == f"[RAIL] Fetch completed for {root}\n"
     assert (
-        git_project.branches.read_branch() == "main" and git_project.is_worktree_clean()
+        git_project.branches.read_branch() == "feature"
+        and git_project.is_worktree_clean()
     )
 
 
@@ -239,7 +241,8 @@ def test_creation_uses_fresh_remote_main(
     Invariants:
         - Creation starts at the fetched remote commit and includes its files.
         - Moving the tracking ref after fetch does not change the creation base.
-        - The source branch, commit, and working files remain unchanged.
+        - A new branch is switched to; a new worktree leaves the source checkout
+          unchanged.
     """
     initial = git_project.commits.read_head_commit()
     remote, integration = (
@@ -325,14 +328,13 @@ def test_creation_uses_fresh_remote_main(
         )
     else:
         assert not destination.exists()
-    assert (
-        git_project.branches.read_branch() == "main"
-        and git_project.commits.read_head_commit() == initial
+    switched = kind == "branch"
+    assert git_project.branches.read_branch() == (
+        "fresh-feature" if switched else "main"
     )
-    assert (
-        git_project.is_worktree_clean()
-        and not (git_project.root / "latest-main.txt").exists()
-    )
+    assert git_project.commits.read_head_commit() == (latest if switched else initial)
+    assert git_project.is_worktree_clean()
+    assert (git_project.root / "latest-main.txt").exists() == switched
 
 
 @pytest.mark.parametrize(argnames="kind", argvalues=["branch", "worktree"])

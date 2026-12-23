@@ -179,13 +179,13 @@ def test_empty_checks() -> None:
     execute.assert_not_called()
 
 
-def test_create_branch_preserves_checkout(*, repository: Mock) -> None:
+def test_create_branch_switches_checkout(*, repository: Mock) -> None:
     """Context: a clean repository creates a feature with custom Git settings.
 
     Invariants:
         - Cleanliness and branch availability are established before creation.
         - Creation receives the configured remote and integration branch.
-        - Neither local main nor the checked-out branch is changed.
+        - The checkout switches to the new branch and local main is not moved.
     """
     repository.branches.read_branch_head.return_value = None
     create_branch(

@@ -27,7 +27,16 @@ GitSettingStr = Annotated[
 
 
 class WorkflowError(RuntimeError):
-    """Report an invalid workflow state or a failed external operation."""
+    """Report an invalid workflow state or a failed external operation.
+
+    :param args: the diagnostic message.
+
+    :attr details: additional machine-readable fields of the failure.
+    """
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.details: dict[str, object] = {}
 
 
 class OperationError(WorkflowError):

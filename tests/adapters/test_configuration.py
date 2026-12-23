@@ -13,7 +13,12 @@ from rail.adapters.configuration import (
     install_configuration,
     read_settings,
 )
-from rail.application.contracts import Check, GitSettings, WorkflowError
+from rail.application.contracts import (
+    Check,
+    GitSettings,
+    OperationError,
+    WorkflowError,
+)
 from tests.support.configuration import make_settings
 
 
@@ -99,9 +104,9 @@ def test_read_settings_missing_file(*, tmp_path: Path) -> None:
     """Context: configuration does not exist.
 
     Invariants:
-        - The file error identifies the missing configuration path.
+        - The error identifies the missing configuration path.
     """
-    with pytest.raises(expected_exception=FileNotFoundError, match="rail.toml"):
+    with pytest.raises(expected_exception=OperationError, match="rail.toml"):
         read_settings(root=tmp_path)
 
 
@@ -116,7 +121,7 @@ def test_configuration_uses_only_root_file(*, tmp_path: Path) -> None:
     previous = tmp_path / ".rail" / "config.toml"
     previous.parent.mkdir()
     previous.write_text(data="previous configuration\n", encoding="utf-8")
-    with pytest.raises(expected_exception=FileNotFoundError, match="rail.toml"):
+    with pytest.raises(expected_exception=OperationError, match="rail.toml"):
         read_settings(root=tmp_path)
 
     selected = make_settings(remote="upstream", main="trunk", policy="calver")
@@ -400,3 +405,17 @@ def test_install_rejects_links(
     with pytest.raises(expected_exception=WorkflowError, match="symbolic"):
         install_configuration(root=tmp_path, settings=make_settings())
     assert not (tmp_path / "rail.toml").exists()
+
+
+def test_missing_settings_name_the_setup_command(*, tmp_path: Path) -> None:
+    """Context: a command runs in a checkout without configuration.
+
+    Invariants:
+        - The failure has a stable code and names the setup command.
+    """
+    with pytest.raises(
+        expected_exception=OperationError, match="rail install"
+    ) as error:
+        read_settings(root=tmp_path)
+
+    assert error.value.code == "configuration_missing"

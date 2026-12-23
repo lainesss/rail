@@ -15,8 +15,7 @@ from rail.adapters.configuration import (
 )
 from rail.adapters.git.command_runner import GitCommandRunner
 from rail.adapters.git.repository import Git
-from rail.adapters.locking import create_operation_lock
-from rail.configuration import RuntimeConfig
+from rail.adapters.locking import lock_checkout
 from rail.entrypoints.arguments import (
     CheckoutArguments,
     add_path_option,
@@ -60,9 +59,7 @@ def run_install_command(namespace: CommandNamespace) -> None:
         root=arguments.path.expanduser().resolve()
     ).read_repository_root()
     repository = Git(root=root)
-    with create_operation_lock(repository=repository).acquire(
-        timeout=RuntimeConfig.LOCK_TIMEOUT_SECONDS
-    ):
+    with lock_checkout(repository=repository, path=repository.root):
         interactive = sys.stdin.isatty() and sys.stderr.isatty()
         config = root / "rail.toml"
         existing = config.exists()

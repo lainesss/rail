@@ -76,6 +76,29 @@ class GitCommandRunner:
             ).stdout.strip()
         ).resolve()
 
+    def list_uncommitted_files(self) -> list[str]:
+        """Read every path that committing all changes would record.
+
+        :return: repository-relative paths, including both sides of a rename.
+        """
+        entries = iter(
+            self.run_command(
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+            ).stdout.split("\x00")
+        )
+        result: list[str] = []
+        for entry in entries:
+            if not entry:
+                continue
+            result.append(entry[3:])
+            if "R" in entry[:2] or "C" in entry[:2]:
+                result.append(next(entries))
+        return result
+
     def is_worktree_clean(self) -> bool:
         """Inspect tracked and untracked changes without refreshing the index.
 

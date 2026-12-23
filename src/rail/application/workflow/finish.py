@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from rail.application.contracts import OperationError, WorkflowError
+from rail.application.execution import report_progress
 from rail.application.workflow.checks import run_checks
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
 
     from rail.adapters.git.repository import Git, SourceState
     from rail.adapters.github import GitHub
@@ -28,6 +31,7 @@ def publish_feature(
     settings: Settings,
     request: FinishInput,
     execute: Callable[[Check], None],
+    lock_shared: Callable[[], AbstractContextManager[object]] = nullcontext,
 ) -> tuple[PullRequest, SourceState]:
     """Save work, rebase, check, squash, and publish one feature pull request.
 
@@ -36,6 +40,7 @@ def publish_feature(
     :param settings: the project workflow choices.
     :param request: the validated PR title, commit subject, and description.
     :param execute: the configured check execution boundary.
+    :param lock_shared: guards the steps that change state shared by checkouts.
 
     :return: the confirmed PR and validated post-publication checkout state.
 
@@ -47,26 +52,32 @@ def publish_feature(
     branch = repository.branches.read_branch()
     if branch == settings.git.main:
         raise WorkflowError("Finalization requires a feature branch.")
+    repository.commits.require_no_unfinished_operation()
     if not repository.is_worktree_clean():
         repository.commits.commit_changes(title="wip")
-    repository.remotes.refresh_remote(remote=settings.git.remote)
-    main_commit = repository.remotes.read_remote_main_commit(
-        main=settings.git.main, remote=settings.git.remote
-    )
+    report_progress(message="Fetching the integration branch")
+    with lock_shared():
+        repository.remotes.refresh_remote(remote=settings.git.remote)
+        main_commit = repository.remotes.read_remote_main_commit(
+            main=settings.git.main, remote=settings.git.remote
+        )
     matches = hosting.find_pull_requests(
         branch=branch, main=settings.git.main, state="open"
     )
     if len(matches) > 1:
         raise WorkflowError("Multiple open pull requests match this feature branch.")
+    report_progress(message="Rebasing onto the integration branch")
     repository.commits.rebase_onto_main(main_commit=main_commit)
     run_checks(checks=settings.checks, execute=execute)
     repository.commits.squash_changes(main_commit=main_commit, title=request.title)
     head_commit = repository.commits.read_head_commit()
     if not repository.is_worktree_clean():
         raise WorkflowError("The working tree is still dirty; nothing was pushed.")
-    repository.remotes.publish_branch(
-        branch=branch, remote=settings.git.remote, commit=head_commit
-    )
+    report_progress(message="Publishing the pull request")
+    with lock_shared():
+        repository.remotes.publish_branch(
+            branch=branch, remote=settings.git.remote, commit=head_commit
+        )
     try:
         if matches:
             selected = hosting.read_pull_request(

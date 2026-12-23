@@ -37,8 +37,10 @@ def create_composed_adapters(
     :return: the repository adapter double used by CLI composition.
     """
     monkeypatch.setattr(
-        target="rail.entrypoints.commands.install.create_operation_lock",
-        name=lambda **_: FileLock(lock_file=str(tmp_path / "operation.lock")),
+        target="rail.entrypoints.commands.install.lock_checkout",
+        name=lambda **_: FileLock(lock_file=str(tmp_path / "operation.lock")).acquire(
+            timeout=0
+        ),
     )
     repository = Mock(spec=Git(root=Path.cwd()))
     monkeypatch.setattr(
@@ -67,10 +69,13 @@ def create_composed_adapters(
         target="rail.commands.discover_git_root",
         name=lambda **_: repository.read_repository_root(),
     )
-    monkeypatch.setattr(
-        target="rail.commands.create_operation_lock",
-        name=lambda **_: FileLock(lock_file=str(tmp_path / "operation.lock")),
-    )
+    for target in ("rail.commands.lock_checkout", "rail.commands.lock_repository"):
+        monkeypatch.setattr(
+            target=target,
+            name=lambda **_: FileLock(
+                lock_file=str(tmp_path / "operation.lock")
+            ).acquire(timeout=0),
+        )
     monkeypatch.setattr(
         target="rail.commands.GitHub", name=Mock(return_value=Mock(spec=GitHub))
     )
@@ -339,6 +344,7 @@ def test_check_composition(
         timeout=3600,
         check_status=False,
         project_environment=True,
+        log=None,
     )
     captured = capsys.readouterr()
     assert "Project script" in captured.err

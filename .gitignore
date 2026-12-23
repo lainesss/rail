@@ -17,11 +17,11 @@ Thumbs.db
 
 # Local caches
 .cache/
-.uv-cache/
-__pycache__/
+
+# Claude Code rules and settings
+/.claude/
 
 # Python environment
-/.venv/
 /.venv*/
 /venv/
 
@@ -47,7 +47,5 @@ __pycache__/
 # Ruff caches
 /.ruff_cache/
 
-# Project-specific rules and overrides
-/.daedalus/
-/.agents/
-AGENTS.md
+# Scratch files that never belong in Git, in any folder
+sandbox/
