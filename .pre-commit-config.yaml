@@ -114,3 +114,13 @@ repos:
         language: pygrep
         entry: '\S'                                         # Any non-space character.
         files: '__init__\.py$'
+
+  - repo: local
+    hooks:
+      # Fail on edits of files the template manages.
+      - id: standard-files
+        name: standard files match anvil.lock
+        language: python
+        entry: python scripts/check_standard.py
+        pass_filenames: false
+        always_run: true
